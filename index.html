@@ -34,16 +34,25 @@
   #letter.low{color:var(--warn)}
   #ansText{font-size:24px;font-weight:650;margin-top:6px}
   #qText{font-size:14px;color:var(--dim);margin-top:8px}
-  #list{width:100%;max-width:560px;display:none;flex-direction:column;gap:6px;overflow:auto;flex:1}
+  #list{width:100%;display:none;flex-direction:column;gap:6px;overflow:auto;flex:1;-webkit-overflow-scrolling:touch;--sz:1}
   #list.on{display:flex}
-  .item{display:grid;grid-template-columns:3em 1.4em 1fr;align-items:center;gap:12px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 12px;opacity:.55}
+  #list.grid.on{display:grid;grid-template-columns:repeat(auto-fill,minmax(calc(64px*var(--sz)),1fr));grid-auto-rows:max-content;align-content:start;gap:calc(6px*var(--sz))}
+  .chip{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:calc(4px*var(--sz)) 2px;text-align:center;opacity:.5;line-height:1}
+  .chip.now{opacity:1;border-color:var(--accent)}
+  .chip .cn{font-size:calc(12px*var(--sz));font-weight:700;color:var(--dim)}
+  .chip .cl{font-size:calc(30px*var(--sz));font-weight:800;color:var(--accent);margin-top:2px}
+  .chip .cl.low{color:var(--warn)}
+  #list:not(.grid) .item{font-size:calc(16px*var(--sz))}
+  .item{display:grid;grid-template-columns:auto auto 1fr;align-items:center;gap:12px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:calc(6px*var(--sz)) 12px;opacity:.55;max-width:640px;width:100%;margin:0 auto}
   .item.now{opacity:1;border-color:var(--accent)}
-  .item .num{font-size:20px;font-weight:700;color:var(--dim)}
-  .item .let{font-size:40px;font-weight:800;line-height:1;color:var(--accent);text-align:center}
+  .item .num{font-size:calc(20px*var(--sz));font-weight:700;color:var(--dim)}
+  .item .let{font-size:calc(40px*var(--sz));font-weight:800;line-height:1;color:var(--accent);text-align:center}
   .item .let.low{color:var(--warn)}
-  .item .txt{font-size:14px;line-height:1.25}
+  .item .txt{font-size:calc(14px*var(--sz));line-height:1.25}
   .item .txt small{display:block;color:var(--dim);font-size:12px;margin-top:2px}
   #tip{font-size:13px;color:var(--warn);margin-top:4px;text-align:center}
+  #camWrap.mini{height:30px}
+  #camWrap.mini video{opacity:0}
   #meta{font-size:12px;color:var(--dim);margin-top:6px;text-align:center}
   .bar{display:flex;gap:8px;margin:0 12px 12px}
   #startBtn{flex:1;padding:18px;font-size:20px;font-weight:700;background:var(--accent);color:#06281a;border:none;border-radius:14px}
@@ -63,6 +72,8 @@
     body{display:grid;grid-template-columns:42% 1fr;grid-template-rows:auto minmax(0,1fr) auto;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
     header{grid-column:1/-1;padding:6px 14px}
     #camWrap{grid-column:1;grid-row:2/4;height:auto;margin:0 0 10px 12px}
+    #camWrap.mini{height:auto}
+    body.nocam{grid-template-columns:110px 1fr}
     #answer{grid-column:2;grid-row:2;padding:0 12px 4px}
     .bar{grid-column:2;grid-row:3;margin:0 12px 10px}
     #startBtn{padding:12px}
@@ -109,6 +120,19 @@
     <option value="claude-opus-5-5">Opus 5.5: most accurate, slower</option>
   </select>
 
+  <label for="view">Answer display</label>
+  <select id="view">
+    <option value="letters">Letters only: #1 B, #2 C (fits the most)</option>
+    <option value="full">Letters + answer text</option>
+  </select>
+
+  <label for="size">Answer size: <span id="sizeVal"></span></label>
+  <input id="size" type="range" min="0.6" max="2" step="0.1" value="1">
+  <div class="hint">Smaller = more answers on screen at once.</div>
+
+  <div class="row"><span>Auto-scroll to the questions on screen</span><input id="follow" type="checkbox"></div>
+  <div class="hint">Waits 10 seconds after you touch the list before it moves again.</div>
+
   <label for="camSel">Camera</label>
   <select id="camSel"><option value="">Auto (widest back camera)</option></select>
   <div class="hint">Tap Start once so the camera names appear here. "Ultra Wide" sees the most.</div>
@@ -126,6 +150,10 @@
   <div class="hint">Cuts the camera view into zoomed-in tiles so small fonts can be read. Higher = more accurate on tiny text, but slower and costs a little more.</div>
   <div class="row"><span>Search the web when unsure</span><input id="useSearch" type="checkbox"></div>
   <div class="hint">Web search is more accurate on hard questions but slower.</div>
+  <div class="row"><span>Battery saver</span><input id="saver" type="checkbox"></div>
+  <div class="hint">Lower camera frame rate and resolution, and hides the camera preview. Pair it with Small-text reading set to High or Max.</div>
+  <label for="idle">Auto-pause after no new questions for (minutes, 0 = never)</label>
+  <input id="idle" type="number" min="0" max="120" step="1" value="10">
   <div class="row"><span>Say the answers out loud</span><input id="speak" type="checkbox"></div>
   <div class="row"><span>Vibrate on new answer (Android only)</span><input id="vibrate" type="checkbox"></div>
 
@@ -147,11 +175,20 @@
   const cfg = {
     apiKey: store.get('apiKey',''), model: store.get('model','claude-sonnet-5-5'), camId: store.get('camId',''),
     interval: store.get('interval',2), detail: String(store.get('detail','4')).replace('true','4').replace('false','0'), useSearch: store.get('useSearch',true),
-    speak: store.get('speak',false), vibrate: store.get('vibrate',true)
+    speak: store.get('speak',false), vibrate: store.get('vibrate',true),
+    view: store.get('view','letters'), size: store.get('size',1), follow: store.get('follow',false),
+    saver: store.get('saver',false), idle: store.get('idle',10)
   };
   function loadForm(){
     $('apiKey').value = cfg.apiKey; $('model').value = cfg.model; $('camSel').value = cfg.camId; $('interval').value = cfg.interval;
     $('detail').value = cfg.detail; $('useSearch').checked = cfg.useSearch; $('speak').checked = cfg.speak; $('vibrate').checked = cfg.vibrate;
+    $('view').value = cfg.view; $('size').value = cfg.size; $('sizeVal').textContent = Math.round(cfg.size*100) + '%';
+    $('follow').checked = cfg.follow; $('saver').checked = cfg.saver; $('idle').value = cfg.idle;
+  }
+  $('size').oninput = () => { $('sizeVal').textContent = Math.round($('size').value*100) + '%'; };
+  function applyLook(){
+    const box = $('list'); box.classList.toggle('grid', cfg.view === 'letters'); box.style.setProperty('--sz', cfg.size);
+    $('camWrap').classList.toggle('mini', !!cfg.saver); document.body.classList.toggle('nocam', !!cfg.saver);
   }
   const soundBtn = $('soundBtn');
   function paintSound(){ soundBtn.textContent = 'Sound: ' + (cfg.speak ? 'On' : 'Off'); soundBtn.classList.toggle('on', cfg.speak); }
@@ -163,16 +200,23 @@
     cfg.apiKey = $('apiKey').value.trim(); cfg.model = $('model').value; cfg.camId = $('camSel').value;
     cfg.interval = Math.max(1, parseFloat($('interval').value) || 2);
     cfg.detail = $('detail').value; cfg.useSearch = $('useSearch').checked; cfg.speak = $('speak').checked; cfg.vibrate = $('vibrate').checked;
+    const oldSaver = cfg.saver;
+    cfg.view = $('view').value; cfg.size = parseFloat($('size').value) || 1; cfg.follow = $('follow').checked;
+    cfg.saver = $('saver').checked; cfg.idle = Math.max(0, parseFloat($('idle').value) || 0);
     for (const k in cfg) store.set(k, cfg[k]);
-    paintSound(); settingsEl.classList.remove('open');
+    paintSound(); applyLook(); settingsEl.classList.remove('open');
+    if (seen.size) render(lastNow, 0, false);
+    if (running && oldSaver !== cfg.saver && oldCam === cfg.camId) { stopCamera(); try { await startCamera(); } catch (e) { setStatus('Camera error: ' + e.message); } }
     if (running) { clearInterval(timer); timer = setInterval(tick, cfg.interval * 1000); if (oldCam !== cfg.camId) { stopCamera(); try { await startCamera(); } catch (e) { setStatus('Camera error: ' + e.message); } } }
   };
   if (!cfg.apiKey) { loadForm(); settingsEl.classList.add('open'); }
 
   // ---------- state ----------
   let running = false, busy = false, timer = null, stream = null, wakeLock = null;
-  let lastSig = null;
+  let lastSig = null, lastNow = new Set(), lastNewAt = 0, userTouchAt = 0;
   const seen = new Map();          // every answered question this session
+  applyLook();
+  ['touchstart','wheel','pointerdown'].forEach(ev => $('list').addEventListener(ev, () => { userTouchAt = Date.now(); }, { passive:true }));
   const grab = document.createElement('canvas');
   const tiny = document.createElement('canvas'); tiny.width = 32; tiny.height = 24;
   function setStatus(t, mode){ statusEl.textContent = t; dot.className = 'dot' + (mode ? ' '+mode : ''); }
@@ -190,7 +234,7 @@
     return back.find(d => /ultra\s*wide/i.test(d.label)) || back.find(d => /triple|dual wide/i.test(d.label)) || null;
   }
   async function open(constraints){
-    stream = await navigator.mediaDevices.getUserMedia({ audio:false, video: Object.assign({ width:{ ideal:3840 }, height:{ ideal:2160 } }, constraints) });
+    stream = await navigator.mediaDevices.getUserMedia({ audio:false, video: Object.assign(cfg.saver ? { width:{ ideal:1920 }, height:{ ideal:1080 }, frameRate:{ ideal:8, max:12 } } : { width:{ ideal:3840 }, height:{ ideal:2160 }, frameRate:{ ideal:15, max:24 } }, constraints) });
     video.srcObject = stream; await video.play();
   }
   async function startCamera(){
@@ -301,7 +345,7 @@ For a question with no choices, set "letter" to "" and put the answer in "answer
 
   function render(nowKeys, ms, searched){
     const all = [...seen.values()].sort((a, b) => numVal(a) - numVal(b) || a.t - b.t);
-    const single = all.length === 1;
+    const single = all.length === 1 && cfg.view === 'full';
     $('single').classList.toggle('off', !single);
     const box = $('list'); box.classList.toggle('on', !single);
     if (single) {
@@ -309,23 +353,40 @@ For a question with no choices, set "letter" to "" and put the answer in "answer
       letterEl.textContent = L || '✓'; letterEl.classList.toggle('low', r.confidence === 'low');
       ansEl.textContent = r.answer || ''; qEl.textContent = (r.num ? 'Question ' + r.num + ': ' : '') + (r.question || '');
     } else {
-      box.textContent = ''; let firstNow = null;
+      const keepTop = box.scrollTop;              // never move the list on its own
+      const frag = document.createDocumentFragment(); let firstNow = null;
       for (const r of all) {
-        const row = document.createElement('div'); row.className = 'item' + (nowKeys.has(keyOf(r)) ? ' now' : '');
-        const n = document.createElement('div'); n.className = 'num'; n.textContent = r.num ? '#' + r.num : '';
-        const l = document.createElement('div'); l.className = 'let' + (r.confidence === 'low' ? ' low' : ''); l.textContent = (r.letter || '✓').toUpperCase();
-        const t = document.createElement('div'); t.className = 'txt'; t.textContent = r.answer || '';
-        const q = document.createElement('small'); q.textContent = r.question || ''; t.appendChild(q);
-        row.append(n, l, t); box.appendChild(row);
-        if (!firstNow && row.classList.contains('now')) firstNow = row;
+        const now = nowKeys.has(keyOf(r)), L = (r.letter || '✓').toUpperCase(), low = r.confidence === 'low';
+        let row;
+        if (cfg.view === 'letters') {
+          row = document.createElement('div'); row.className = 'chip' + (now ? ' now' : '');
+          const n = document.createElement('div'); n.className = 'cn'; n.textContent = r.num ? '#' + r.num : '•';
+          const l = document.createElement('div'); l.className = 'cl' + (low ? ' low' : ''); l.textContent = L;
+          row.append(n, l);
+        } else {
+          row = document.createElement('div'); row.className = 'item' + (now ? ' now' : '');
+          const n = document.createElement('div'); n.className = 'num'; n.textContent = r.num ? '#' + r.num : '';
+          const l = document.createElement('div'); l.className = 'let' + (low ? ' low' : ''); l.textContent = L;
+          const t = document.createElement('div'); t.className = 'txt'; t.textContent = r.answer || '';
+          const q = document.createElement('small'); q.textContent = r.question || ''; t.appendChild(q);
+          row.append(n, l, t);
+        }
+        frag.appendChild(row);
+        if (!firstNow && now) firstNow = row;
       }
-      if (firstNow) firstNow.scrollIntoView({ block:'start', behavior:'smooth' });
+      box.textContent = ''; box.appendChild(frag); box.scrollTop = keepTop;
+      // optional follow mode: only if turned on AND you haven't touched the list for 10 seconds
+      if (cfg.follow && firstNow && Date.now() - userTouchAt > 10000) {
+        const top = firstNow.offsetTop - box.offsetTop - 4;
+        if (Math.abs(top - box.scrollTop) > 8) box.scrollTo({ top, behavior:'auto' });
+      }
     }
-    metaEl.textContent = `${nowKeys.size} on screen · ${all.length} total · ${(ms/1000).toFixed(1)}s${searched ? ' · searched web' : ''} · bright = on screen now · orange = not sure`;
+    if (ms) metaEl.textContent = `${nowKeys.size} on screen · ${all.length} total · ${(ms/1000).toFixed(1)}s${searched ? ' · searched web' : ''} · green outline = on screen now · orange = not sure`;
   }
 
   async function tick(){
     if (!running || busy || !video.videoWidth) return;
+    if (cfg.idle > 0 && Date.now() - lastNewAt > cfg.idle * 60000) { stop('Paused: no new questions for ' + cfg.idle + ' min. Tap Start to resume.'); return; }
     const sig = signature();
     if (!changed(sig, lastSig)) return;
     busy = true; setStatus('Reading…', 'busy');
@@ -336,12 +397,21 @@ For a question with no choices, set "letter" to "" and put the answer in "answer
       const list = (r.found && Array.isArray(r.items)) ? r.items.filter(i => i && (i.letter || i.answer)) : [];
       if (list.length) {
         const nowKeys = new Set(), fresh = [];
+        const rank = { low:0, medium:1, high:2 };
         for (const i of list) {
           const k = keyOf(i); nowKeys.add(k);
           const old = seen.get(k);
-          if (!old || old.letter !== i.letter) fresh.push(i);
-          seen.set(k, Object.assign({ t: Date.now() }, i));
+          if (!old) { fresh.push(i); seen.set(k, Object.assign({ t: Date.now(), votes:1 }, i)); continue; }
+          if (old.letter === i.letter) {                     // same answer again: more sure
+            old.votes = (old.votes||1) + 1;
+            if ((rank[i.confidence]||0) > (rank[old.confidence]||0)) old.confidence = i.confidence;
+            if (old.votes >= 2 && old.confidence === 'low') old.confidence = 'medium';
+          } else if ((rank[i.confidence]||0) > (rank[old.confidence]||0) || (old.votes||1) < 2 && (rank[i.confidence]||0) === (rank[old.confidence]||0)) {
+            fresh.push(i); seen.set(k, Object.assign({ t: old.t, votes:1 }, i));   // a clearer read wins
+          }
         }
+        if (fresh.length) lastNewAt = Date.now();
+        lastNow = nowKeys;
         render(nowKeys, performance.now() - t0, r.searched);
         if (fresh.length) {
           if (cfg.vibrate && navigator.vibrate) navigator.vibrate(120);
@@ -362,23 +432,24 @@ For a question with no choices, set "letter" to "" and put the answer in "answer
   }
 
   $('clearBtn').onclick = () => {
-    seen.clear(); lastSig = null; $('list').textContent = ''; $('list').classList.remove('on'); $('single').classList.remove('off');
+    seen.clear(); lastSig = null; lastNow = new Set(); $('list').textContent = ''; $('list').classList.remove('on'); $('single').classList.remove('off');
     letterEl.textContent = '–'; ansEl.textContent = 'Point the camera at the questions'; qEl.textContent = ''; metaEl.textContent = '';
   };
 
+  function stop(msg){
+    running = false; clearInterval(timer); stopCamera();
+    try { wakeLock && wakeLock.release(); } catch {}
+    startBtn.textContent = 'Start'; startBtn.classList.remove('stop'); setStatus(msg, '');
+  }
+
   startBtn.onclick = async () => {
-    if (running) {
-      running = false; clearInterval(timer); stopCamera();
-      try { wakeLock && wakeLock.release(); } catch {}
-      startBtn.textContent = 'Start'; startBtn.classList.remove('stop'); setStatus('Camera off', '');
-      return;
-    }
+    if (running) { stop('Camera off'); return; }
     if (!cfg.apiKey) { loadForm(); settingsEl.classList.add('open'); return; }
     if ('speechSynthesis' in window) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); }
     try { await startCamera(); }
     catch (e) { setStatus('Camera blocked: ' + e.message, ''); ansEl.textContent = 'Allow camera access and try again'; return; }
     await keepAwake();
-    running = true; lastSig = null;
+    running = true; lastSig = null; lastNewAt = Date.now();
     startBtn.textContent = 'Stop'; startBtn.classList.add('stop');
     timer = setInterval(tick, cfg.interval * 1000);
     setTimeout(tick, 800);
