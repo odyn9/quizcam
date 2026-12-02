@@ -43,6 +43,9 @@
   .chip .cn{font-size:calc(12px*var(--sz));font-weight:700;color:var(--dim)}
   .chip .cl{font-size:calc(30px*var(--sz));font-weight:800;color:var(--accent);margin-top:2px}
   .chip .cl.low{color:var(--warn)}
+  .chip.checking,.item.checking{animation:blink 1s infinite}
+  @keyframes blink{50%{opacity:.25}}
+  .chip.web .cn::after,.item.web .num::after{content:" ✓";color:var(--accent)}
   #list:not(.grid) .item{font-size:calc(16px*var(--sz))}
   .item{display:grid;grid-template-columns:auto auto 1fr;align-items:center;gap:12px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:calc(6px*var(--sz)) 12px;opacity:.55;max-width:640px;width:100%;margin:0 auto}
   .item.now{opacity:1;border-color:var(--accent)}
@@ -157,8 +160,13 @@
     <option value="6">Max: 6 close-ups (tiny print, slower)</option>
   </select>
   <div class="hint">Cuts the camera view into zoomed-in tiles so small fonts can be read. Higher = more accurate on tiny text, but slower and costs a little more.</div>
-  <div class="row"><span>Search the web when unsure</span><input id="useSearch" type="checkbox"></div>
-  <div class="hint">Web search is more accurate on hard questions but slower.</div>
+  <label for="search">Web search</label>
+  <select id="search">
+    <option value="off">Off: never search the web (fastest, cheapest)</option>
+    <option value="auto">Auto: search only when unsure (recommended)</option>
+    <option value="on">On: allowed on every question (slowest)</option>
+  </select>
+  <div class="hint">Auto answers right away, then double-checks any not-sure answer on the web and updates it. Tiles being checked blink.</div>
   <div class="row"><span>Battery saver</span><input id="saver" type="checkbox"></div>
   <div class="hint">Lower camera frame rate and resolution, and hides the camera preview. Pair it with Small-text reading set to High or Max.</div>
   <label for="idle">Auto-pause after no new questions for (minutes, 0 = never)</label>
@@ -183,14 +191,14 @@
   };
   const cfg = {
     apiKey: store.get('apiKey',''), model: store.get('model','claude-sonnet-5-5'), camId: store.get('camId',''),
-    interval: store.get('interval',2), detail: String(store.get('detail','4')).replace('true','4').replace('false','0'), useSearch: store.get('useSearch',true),
+    interval: store.get('interval',2), detail: String(store.get('detail','4')).replace('true','4').replace('false','0'), search: store.get('search', store.get('useSearch', true) === false ? 'off' : 'auto'),
     speak: store.get('speak',false), vibrate: store.get('vibrate',true),
     view: store.get('view','letters'), size: store.get('size',1), follow: store.get('follow',false),
     saver: store.get('saver',false), idle: store.get('idle',10), per: store.get('per',0)
   };
   function loadForm(){
     $('apiKey').value = cfg.apiKey; $('model').value = cfg.model; $('camSel').value = cfg.camId; $('interval').value = cfg.interval;
-    $('detail').value = cfg.detail; $('useSearch').checked = cfg.useSearch; $('speak').checked = cfg.speak; $('vibrate').checked = cfg.vibrate;
+    $('detail').value = cfg.detail; $('search').value = cfg.search; $('speak').checked = cfg.speak; $('vibrate').checked = cfg.vibrate;
     $('view').value = cfg.view; $('size').value = cfg.size; $('sizeVal').textContent = Math.round(cfg.size*100) + '%';
     $('follow').checked = cfg.follow; $('saver').checked = cfg.saver; $('idle').value = cfg.idle; $('per').value = String(cfg.per);
   }
@@ -232,7 +240,7 @@
     const oldCam = cfg.camId;
     cfg.apiKey = $('apiKey').value.trim(); cfg.model = $('model').value; cfg.camId = $('camSel').value;
     cfg.interval = Math.max(1, parseFloat($('interval').value) || 2);
-    cfg.detail = $('detail').value; cfg.useSearch = $('useSearch').checked; cfg.speak = $('speak').checked; cfg.vibrate = $('vibrate').checked;
+    cfg.detail = $('detail').value; cfg.search = $('search').value; cfg.speak = $('speak').checked; cfg.vibrate = $('vibrate').checked;
     const oldSaver = cfg.saver;
     cfg.view = $('view').value; cfg.size = parseFloat($('size').value) || 1; cfg.follow = $('follow').checked;
     cfg.saver = $('saver').checked; cfg.idle = Math.max(0, parseFloat($('idle').value) || 0); cfg.per = parseInt($('per').value, 10) || 0;
@@ -345,20 +353,24 @@ Your job:
 1. Find EVERY multiple-choice question whose question text and answer options are readable anywhere in the view. There are often several (3, 5, 10 or more) stacked down the page. Do not stop after the first one. Ignore a question only if its options are cut off by the edge of the screen or photo.
 2. Use each question's printed number ("1.", "Q3", "Question 7"). If there is none, number them 1, 2, 3... from the top.
 3. Options are usually labelled A-D (or a-d, or 1-4). Give the label as a capital letter (1-4 becomes A-D). If unlabelled, label them A, B, C, D in the order shown.
-4. Work out the correct answer for each.${'{SEARCH}'}
+4. Work out the correct answer for each. Be honest about confidence: use "high" only when you are sure.${'{SEARCH}'}
 
 Reply with ONLY this JSON, no other text:
-{"found":true,"unreadable":<number of questions you can see but cannot read clearly enough>,"items":[{"num":"<number>","question":"<the question, max 10 words>","letter":"<A/B/C/D>","answer":"<text of the correct option>","confidence":"high|medium|low"}]}
+{"found":true,"unreadable":<number of questions you can see but cannot read clearly enough>,"items":[{"num":"<number>","question":"<the question, max 10 words>","letter":"<A/B/C/D>","answer":"<text of the correct option>","confidence":"high|medium|low"{FULL}}]}
 List the items in on-screen order, top to bottom.
 If no readable question is visible, reply with ONLY: {"found":false}
 For a question with no choices, set "letter" to "" and put the answer in "answer".`;
 
   async function ask(imgs){
-    const prompt = PROMPT.replace('{SEARCH}', cfg.useSearch ? ' If you are not confident from your own knowledge, use web search to check, but keep it quick.' : '');
+    const prompt = PROMPT.replace('{SEARCH}', cfg.search === 'on' ? ' If you are not confident from your own knowledge, use web search to check, but keep it quick.' : '')
+      .replace('{FULL}', cfg.search === 'auto' ? ',"q_full":"<full question text, ONLY if confidence is not high>","opts":{"A":"<option text>","B":"..."} (ONLY if confidence is not high)' : '');
     const content = imgs.map(d => ({ type:'image', source:{ type:'base64', media_type:'image/jpeg', data:d } }));
     content.push({ type:'text', text: prompt });
     const body = { model: cfg.model, max_tokens: 4096, messages: [{ role:'user', content }] };
-    if (cfg.useSearch) body.tools = [{ type:'web_search_20250305', name:'web_search', max_uses:6 }];
+    if (cfg.search === 'on') body.tools = [{ type:'web_search_20250305', name:'web_search', max_uses:6 }];
+    return call(body);
+  }
+  async function call(body){
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method:'POST',
       headers:{ 'content-type':'application/json', 'x-api-key': cfg.apiKey, 'anthropic-version':'2023-06-01', 'anthropic-dangerous-direct-browser-access':'true' },
@@ -371,6 +383,27 @@ For a question with no choices, set "letter" to "" and put the answer in "answer
     const m = text.match(/\{[\s\S]*\}/g);
     if (!m) return { found:false };
     try { const r = JSON.parse(m[m.length-1]); r.searched = searched; return r; } catch { return { found:false }; }
+  }
+
+  // Auto mode: re-check not-sure answers with a web search, in the background
+  const checking = new Set();
+  async function verify(items){
+    items = items.filter(i => i.q_full && i.opts && !checking.has(keyOf(i)));
+    if (!items.length) return;
+    items.forEach(i => checking.add(keyOf(i))); render(lastNow, 0, false);
+    const qs = items.map(i => `Question ${i.num}: ${i.q_full}\n` + Object.entries(i.opts).map(([k, v]) => `${k}. ${v}`).join('\n')).join('\n\n');
+    const prompt = `Answer these multiple-choice questions correctly. Use web search to check facts you are not certain of.\n\n${qs}\n\nReply with ONLY this JSON:\n{"items":[{"num":"<number>","letter":"<A/B/C/D>","answer":"<text of the correct option>","confidence":"high|medium|low"}]}`;
+    try {
+      const r = await call({ model: cfg.model, max_tokens: 2048, messages: [{ role:'user', content: prompt }], tools: [{ type:'web_search_20250305', name:'web_search', max_uses:4 }] });
+      for (const v of (r.items || [])) {
+        const k = keyOf(v), old = seen.get(k);
+        if (!old || !v.letter) continue;
+        const changedLetter = old.letter !== v.letter;
+        Object.assign(old, { letter: v.letter, answer: v.answer || old.answer, confidence: v.confidence === 'low' ? 'low' : 'high', votes: 3, web: true });
+        if (changedLetter && cfg.speak && 'speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(`Correction, question ${v.num}: ${v.letter}.`));
+      }
+    } catch (e) { setStatus('Web check failed: ' + e.message, 'live'); }
+    items.forEach(i => checking.delete(keyOf(i))); render(lastNow, 0, false);
   }
 
   const norm = s => String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'').slice(0,60);
@@ -391,14 +424,15 @@ For a question with no choices, set "letter" to "" and put the answer in "answer
       const frag = document.createDocumentFragment(); let firstNow = null;
       for (const r of all) {
         const now = nowKeys.has(keyOf(r)), L = (r.letter || '✓').toUpperCase(), low = r.confidence === 'low';
+        const extra = (checking.has(keyOf(r)) ? ' checking' : '') + (r.web ? ' web' : '');
         let row;
         if (cfg.view === 'letters') {
-          row = document.createElement('div'); row.className = 'chip' + (now ? ' now' : '');
+          row = document.createElement('div'); row.className = 'chip' + (now ? ' now' : '') + extra;
           const n = document.createElement('div'); n.className = 'cn'; n.textContent = r.num ? '#' + r.num : '•';
           const l = document.createElement('div'); l.className = 'cl' + (low ? ' low' : ''); l.textContent = L;
           row.append(n, l);
         } else {
-          row = document.createElement('div'); row.className = 'item' + (now ? ' now' : '');
+          row = document.createElement('div'); row.className = 'item' + (now ? ' now' : '') + extra;
           const n = document.createElement('div'); n.className = 'num'; n.textContent = r.num ? '#' + r.num : '';
           const l = document.createElement('div'); l.className = 'let' + (low ? ' low' : ''); l.textContent = L;
           const t = document.createElement('div'); t.className = 'txt'; t.textContent = r.answer || '';
@@ -436,6 +470,7 @@ For a question with no choices, set "letter" to "" and put the answer in "answer
           const k = keyOf(i); nowKeys.add(k);
           const old = seen.get(k);
           if (!old) { fresh.push(i); seen.set(k, Object.assign({ t: Date.now(), votes:1 }, i)); continue; }
+          if (old.web) continue;                             // a web-checked answer is final
           if (old.letter === i.letter) {                     // same answer again: more sure
             old.votes = (old.votes||1) + 1;
             if ((rank[i.confidence]||0) > (rank[old.confidence]||0)) old.confidence = i.confidence;
@@ -447,6 +482,7 @@ For a question with no choices, set "letter" to "" and put the answer in "answer
         if (fresh.length) lastNewAt = Date.now();
         lastNow = nowKeys;
         render(nowKeys, performance.now() - t0, r.searched);
+        if (cfg.search === 'auto') verify(list.filter(i => i.confidence !== 'high' && !(seen.get(keyOf(i)) || {}).web));
         if (fresh.length) {
           if (cfg.vibrate && navigator.vibrate) navigator.vibrate(120);
           if (cfg.speak && 'speechSynthesis' in window) {
@@ -466,7 +502,7 @@ For a question with no choices, set "letter" to "" and put the answer in "answer
   }
 
   $('clearBtn').onclick = () => {
-    seen.clear(); lastSig = null; lastNow = new Set(); $('list').textContent = ''; $('list').classList.remove('on'); $('single').classList.remove('off');
+    seen.clear(); checking.clear(); lastSig = null; lastNow = new Set(); $('list').textContent = ''; $('list').classList.remove('on'); $('single').classList.remove('off');
     letterEl.textContent = '–'; ansEl.textContent = 'Point the camera at the questions'; qEl.textContent = ''; metaEl.textContent = '';
   };
 
